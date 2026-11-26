@@ -1,5 +1,6 @@
 
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config({ quiet: true });
 
 /** Content format requested from the external fetch API fallback. */
 export type FallbackFormat = 'html' | 'markdown' | 'text';

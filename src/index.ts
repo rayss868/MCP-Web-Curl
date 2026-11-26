@@ -64,7 +64,8 @@ class WebCurlServer {
   private pages: Page[] = [];
   private activePageIndex: number = 0;
   private readonly SCREENSHOT_DIR = path.join(PROJECT_ROOT, 'screenshots');
-  private readonly PID_FILE = path.join(PROJECT_ROOT, 'logs', 'browser.pid');
+  private readonly PID_FILE = path.join(PROJECT_ROOT, 'logs', `browser_${process.pid}.pid`);
+  private currentUserDataDir: string | null = null;
   private readonly MAX_TABS = 10;
   private networkRequests: Map<Page, any[]> = new Map();
   private consoleMessages: Map<Page, any[]> = new Map();
@@ -74,6 +75,7 @@ class WebCurlServer {
   private browserURL: string | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
 
+  private httpServer: any = null;
   private wss: WebSocketServer | null = null;
   private extensionSocket: WebSocket | null = null;
   private pendingRequests: Map<string, { resolve: Function, reject: Function }> = new Map();
@@ -100,14 +102,36 @@ class WebCurlServer {
     };
 
     const cleanup = async () => {
-      if (this.browser) await this.browser.close();
-      if (this.wss) this.wss.close();
-      await this.server.close();
+      try {
+        if (this.browser) await this.browser.close();
+      } catch (e) {}
+      try {
+        if (this.wss) this.wss.close();
+      } catch (e) {}
+      try {
+        if (this.httpServer) this.httpServer.close();
+      } catch (e) {}
+      try {
+        if (fs.existsSync(this.PID_FILE)) {
+          fs.unlinkSync(this.PID_FILE);
+        }
+      } catch (e) {}
+      if (!process.env.WEB_CURL_PROFILE && this.currentUserDataDir) {
+        try {
+          if (fs.existsSync(this.currentUserDataDir)) {
+            fs.rmSync(this.currentUserDataDir, { recursive: true, force: true });
+          }
+        } catch (e) {}
+      }
+      try {
+        await this.server.close();
+      } catch (e) {}
       process.exit(0);
     };
     process.on('SIGINT', cleanup);
     process.on('SIGTERM', cleanup);
     process.stdin.on('close', cleanup);
+    process.stdin.on('end', cleanup);
   }
 
   private cleanupOldFiles() {
@@ -140,6 +164,7 @@ class WebCurlServer {
   private setupWebSocketServer() {
     // WebSocket bridge for Chrome Extension (Port 9223)
     const server = require('http').createServer();
+    this.httpServer = server;
     this.wss = new WebSocketServer({ noServer: true });
 
     server.on('error', (err: any) => {
@@ -179,24 +204,57 @@ class WebCurlServer {
       });
     });
 
-    try { server.listen(9223); } catch (e) {}
+    try {
+      server.listen(9223);
+      server.unref();
+    } catch (e) {}
   }
 
   private async killExistingBrowser() {
     try {
-      if (fs.existsSync(this.PID_FILE)) {
-        const pid = parseInt(fs.readFileSync(this.PID_FILE, 'utf8'));
-        if (!isNaN(pid)) {
-          // On Windows, use taskkill to terminate the full process tree.
-          if (process.platform === 'win32') {
+      const logsDir = path.join(PROJECT_ROOT, 'logs');
+      if (!fs.existsSync(logsDir)) return;
+
+      // Handle legacy browser.pid if left over from single-instance version
+      const legacyPidFile = path.join(logsDir, 'browser.pid');
+      if (fs.existsSync(legacyPidFile)) {
+        try { fs.unlinkSync(legacyPidFile); } catch (e) {}
+      }
+
+      const files = fs.readdirSync(logsDir);
+      for (const file of files) {
+        if (!file.startsWith('browser_') || !file.endsWith('.pid')) continue;
+        const filePath = path.join(logsDir, file);
+        try {
+          const match = file.match(/^browser_(\d+)\.pid$/);
+          const parentNodePid = match ? parseInt(match[1]) : NaN;
+
+          // Check if parent node process is still active
+          let isParentAlive = false;
+          if (!isNaN(parentNodePid) && parentNodePid !== process.pid) {
             try {
-              require('child_process').execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-            } catch (e) {}
-          } else {
-            try { process.kill(pid, 0); process.kill(pid, 'SIGKILL'); } catch (e) {}
+              process.kill(parentNodePid, 0);
+              isParentAlive = true;
+            } catch (e) {
+              isParentAlive = false;
+            }
           }
-        }
-        fs.unlinkSync(this.PID_FILE);
+
+          // Do NOT kill browser if another active agent is using it!
+          if (isParentAlive) continue;
+
+          const browserPid = parseInt(fs.readFileSync(filePath, 'utf8'));
+          if (!isNaN(browserPid)) {
+            if (process.platform === 'win32') {
+              try {
+                require('child_process').execSync(`taskkill /PID ${browserPid} /T /F`, { stdio: 'ignore' });
+              } catch (e) {}
+            } else {
+              try { process.kill(browserPid, 0); process.kill(browserPid, 'SIGKILL'); } catch (e) {}
+            }
+          }
+          try { fs.unlinkSync(filePath); } catch (e) {}
+        } catch (e) {}
       }
     } catch (e) {}
   }
@@ -218,9 +276,11 @@ class WebCurlServer {
     };
 
     if (this.proxy) launchOptions.args.push(`--proxy-server=${this.proxy}`);
-    const userDataDir = path.join(PROJECT_ROOT, 'user_data');
+    const profileName = process.env.WEB_CURL_PROFILE || `agent_${process.pid}`;
+    const userDataDir = path.join(PROJECT_ROOT, 'user_data', profileName);
     if (!fs.existsSync(userDataDir)) fs.mkdirSync(userDataDir, { recursive: true });
     launchOptions.userDataDir = userDataDir;
+    this.currentUserDataDir = userDataDir;
 
     if (this.browserURL) {
       this.browser = await puppeteer.connect({ browserURL: this.browserURL });
@@ -981,6 +1041,24 @@ class WebCurlServer {
   async run() {
     await this.killExistingBrowser();
     const transport = new StdioServerTransport();
+    transport.onclose = async () => {
+      if (this.browser) {
+        try { await this.browser.close(); } catch (e) {}
+      }
+      try {
+        if (fs.existsSync(this.PID_FILE)) {
+          fs.unlinkSync(this.PID_FILE);
+        }
+      } catch (e) {}
+      if (!process.env.WEB_CURL_PROFILE && this.currentUserDataDir) {
+        try {
+          if (fs.existsSync(this.currentUserDataDir)) {
+            fs.rmSync(this.currentUserDataDir, { recursive: true, force: true });
+          }
+        } catch (e) {}
+      }
+      process.exit(0);
+    };
     await this.server.connect(transport);
     console.error('Web-curl MCP server running');
   }
