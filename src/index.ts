@@ -85,7 +85,7 @@ class WebCurlServer {
     this.server = new Server(
       {
         name: 'web-curl',
-        version: '1.4.2',
+        version: '1.5.0',
       },
       {
         capabilities: {

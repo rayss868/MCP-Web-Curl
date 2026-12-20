@@ -22,3 +22,9 @@ test_results/
 # Scratch files
 debug-fetch.js
 google-search-test.js
+
+# Large demo videos (attached as GitHub Release assets instead)
+demo/
+
+# Local codebase-memory index
+.codebase-memory/

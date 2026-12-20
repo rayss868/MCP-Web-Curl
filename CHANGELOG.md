@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0] - 2026-11-26
+
+### Added
+- **Multi-Agent Concurrency & Isolation**: Fully isolated browser execution per agent instance (`agent_${process.pid}`) and per-process PID tracking (`logs/browser_${process.pid}.pid`). Multiple AI agents can now run simultaneously without interfering or terminating each other's browsers.
+- **Automatic Session Profile Cleanup**: Ephemeral per-process session profile directories and PID files are automatically cleaned up on process exit.
+- **Custom Persistent Profile Support**: Support for `WEB_CURL_PROFILE` environment variable to allow designated persistent profiles when desired.
+- **Robust Multi-Strategy Fallback & Transient Error Retries**: Automatic retries for transient errors (network blips, 429, 5xx) and fallback to external web extraction APIs for `extract`, `crawl`, `download_file`, and `fetch_api`.
+- **Caller-Controlled Content Formats**: Option to choose fallback format (`html`, `markdown`, `text`) for downstream parsing compatibility.
+
+### Fixed
+- **Clean MCP Stdio Handshake**: Silenced `dotenv` v17 stdout output (`{ quiet: true }`) that was polluting the stdio stream and causing JSON-RPC handshake parse errors on startup.
+- **Graceful Shutdown & Event Loop Unref**: WebSocket extension bridge listening socket is unref'd and cleanly closed on shutdown alongside `process.stdin.on('end')` and `transport.onclose` handlers, preventing orphaned zombie processes on Windows.
+
 ## [1.4.2] - 2026-02-17
 
 ### Changed
