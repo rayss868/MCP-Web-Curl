@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.6.0] - 2026-12-31
+
+### Added
+- **`view_image`**: Fetches one or more images from a URL or a local file path and returns them straight to the model as visual content, with no download step. Supports PNG, JPEG, GIF, and WebP; 5 MB per image, up to 5 images per call.
+- **`view_pdf`**: Fetches a PDF from a URL or a local file path, renders selected pages to PNG, and returns them as visual content. Renders the first 3 pages by default; up to 5 pages per call, with configurable render width.
+- **Unified local-file support**: Both tools share a resolver that accepts `http(s)://`, `file://`, absolute paths, and Windows drive paths, and infers the content type from the extension.
+
+### Changed
+- **README and `.env.example`**: Search documentation now reflects the actual behaviour — Google Custom Search as the primary backend with the external search API as automatic quota/rate-limit fallback, configured via `SEARCH_PROVIDER`.
+
 ## [1.5.1] - 2026-12-31
 
 ### Fixed

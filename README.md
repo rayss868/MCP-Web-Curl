@@ -299,7 +299,7 @@ Only the tools below are exposed via `list_tools` to reduce tool-chaining in age
 
 - **browser_configure**: Set proxy/user-agent/viewport (session persistence is always on via `user_data/`).
 - **browser_close**: Close browser and tabs (also auto-closes after 15 minutes of inactivity).
-- **multi_search**: Run multiple searches in parallel using the selected search backend.
+- **multi_search**: Run multiple searches in parallel, using Google Custom Search first and the External Search API when Google reaches its quota or rate limit.
 - **fetch_api**: REST API request with response truncation (`limit`).
 - **download_file**: Download a file from a URL.
 - **parse_document**: Extract text from PDF/DOCX URLs.
@@ -416,7 +416,7 @@ Note: Session persistence is always enabled. Cookies and login sessions are auto
 ## 🛠️ Troubleshooting {#troubleshooting}
 
 - **Timeout Errors**: Increase the `timeout` parameter if requests are timing out.
-- **External Search Fails**: Ensure `SEARCH_PROVIDER=external` and `SEARCH_BASE_URL`, `SEARCH_MODEL`, and `SEARCH_API_KEY` match your provider. For Google Custom Search, set `SEARCH_PROVIDER=google`, `APIKEY_GOOGLE_SEARCH`, and `CX_GOOGLE_SEARCH`.
+- **Search Fails**: Ensure `APIKEY_GOOGLE_SEARCH` and `CX_GOOGLE_SEARCH` are configured. For quota/rate-limit fallback, also configure `SEARCH_BASE_URL`, `SEARCH_MODEL`, and `SEARCH_API_KEY`.
 - **Error Logs**: Check the `logs/error-log.txt` file for detailed error messages.
 
 ---
@@ -462,4 +462,4 @@ This project was developed by **Rayss**.
 For questions, improvements, or contributions, please contact the author or open an issue in the repository.
 
 ---
-> **Note:** Search availability, quotas, and pricing depend on the selected backend, either your External Search API provider or Google Custom Search.
+> **Note:** Search availability, quotas, and pricing depend on Google Custom Search and the configured External Search API fallback.

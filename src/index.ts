@@ -85,7 +85,7 @@ class WebCurlServer {
     this.server = new Server(
       {
         name: 'web-curl',
-        version: '1.5.1',
+        version: '1.6.0',
       },
       {
         capabilities: {
@@ -489,6 +489,32 @@ class WebCurlServer {
               format: { type: 'string', enum: ['html', 'markdown', 'text'], description: 'Content format requested from the external API fallback when the direct fetch fails (default markdown).' }
             },
             required: ['url', 'destinationFolder']
+          }
+        },
+        {
+          name: 'view_image',
+          description: 'Fetches one or more images (from URLs or local file paths) and returns them directly to the model as visual content, no download needed. Supports PNG, JPEG, GIF, WebP; max 5 MB per image, 5 images per call.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              url: { type: 'string', description: 'The image URL or local file path to view (single image).' },
+              urls: { type: 'array', items: { type: 'string' }, description: 'Multiple image URLs or local paths to view in one call (max 5).' }
+            },
+            required: []
+          }
+        },
+        {
+          name: 'view_pdf',
+          description: 'Fetches a PDF (from a URL or local file path), renders selected pages as images, and returns them directly to the model as visual content — no download needed. Renders the first 3 pages by default; max 5 pages per call.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              url: { type: 'string', description: 'The PDF URL or local file path to view.' },
+              pages: { type: 'array', items: { type: 'number' }, description: 'Specific 1-based page numbers to render, e.g. [1, 3, 5]. Overrides pages/first defaults.' },
+              first: { type: 'number', description: 'Render the first N pages (max 5).' },
+              desiredWidth: { type: 'number', description: 'Rendered page width in pixels (default 1200).' }
+            },
+            required: ['url']
           }
         },
         {
@@ -947,6 +973,75 @@ class WebCurlServer {
 
           const note = viaFallback ? ` (via API fallback, format: ${fallbackFormat})` : '';
           return { content: [{ type: 'text', text: `File downloaded to: ${filePath}${note}` }] };
+        } else if (toolName === 'view_image') {
+          const { url, urls } = args as any;
+          const imageUrls = (Array.isArray(urls) && urls.length > 0 ? urls : [url]).filter(Boolean).slice(0, 5);
+          if (imageUrls.length === 0) throw new Error('Provide a "url" or a "urls" array (max 5).');
+
+          const maxBytes = 5 * 1024 * 1024;
+          const supportedTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
+          const results = await Promise.all(imageUrls.map(async (imgUrl: string) => {
+            try {
+              const { buffer, contentType } = await this.readImageSource(imgUrl);
+              const mimeType = supportedTypes.includes(contentType)
+                ? contentType
+                : (contentType.startsWith('image/') ? contentType : null);
+              if (!mimeType) return { url: imgUrl, error: `not an image (content-type: ${contentType || 'unknown'})` };
+              if (buffer.length > maxBytes) return { url: imgUrl, error: `too large (${(buffer.length / 1024 / 1024).toFixed(1)} MB), max 5 MB` };
+              return { url: imgUrl, mimeType, base64: buffer.toString('base64'), sizeKB: Math.round(buffer.length / 1024) };
+            } catch (e: any) {
+              return { url: imgUrl, error: e?.message || String(e) };
+            }
+          }));
+
+          const content: any[] = [];
+          const summary: string[] = [];
+          for (const r of results) {
+            if (r.error) {
+              summary.push(`FAILED ${r.url}: ${r.error}`);
+            } else {
+              content.push({ type: 'image', data: r.base64, mimeType: r.mimeType });
+              summary.push(`OK ${r.url} (${r.mimeType}, ${r.sizeKB} KB)`);
+            }
+          }
+          content.push({ type: 'text', text: summary.join('\n') });
+          return { content };
+        } else if (toolName === 'view_pdf') {
+          const { url, pages, first, desiredWidth } = args as any;
+          const maxPages = 5;
+
+          const { buffer, contentType } = await this.readImageSource(url);
+          if (!contentType.includes('pdf') && !buffer.subarray(0, 5).toString('latin1').startsWith('%PDF-')) {
+            throw new Error(`Source does not point to a PDF (content-type: ${contentType || 'unknown'})`);
+          }
+
+          const parseParams: any = {
+            imageBuffer: true,
+            imageDataUrl: false,
+            desiredWidth: Math.min(Math.max(desiredWidth || 1200, 400), 2400)
+          };
+          if (Array.isArray(pages) && pages.length > 0) {
+            parseParams.partial = pages.slice(0, maxPages).map((p: any) => Math.floor(p));
+          } else {
+            parseParams.first = Math.min(Math.max(first || 3, 1), maxPages);
+          }
+
+          const parser = new PDFParse({ data: buffer });
+          try {
+            const shot = await parser.getScreenshot(parseParams);
+            const content: any[] = [];
+            for (const page of shot.pages) {
+              content.push({ type: 'image', data: Buffer.from(page.data).toString('base64'), mimeType: 'image/png' });
+            }
+            content.push({
+              type: 'text',
+              text: `PDF from: ${url} — rendered ${shot.pages.length}/${shot.total} pages (${shot.pages.map((p: any) => `p${p.pageNumber} ${p.width}x${p.height}`).join(', ')})`
+            });
+            return { content };
+          } finally {
+            await parser.destroy();
+          }
         } else if (toolName === 'research') {
           const result = await runResearch(args as any);
           return { content: [{ type: 'text', text: result.report }] };
@@ -973,6 +1068,36 @@ class WebCurlServer {
       return `[data-mcp-ref="${ref}"]`;
     }
     return selector;
+  }
+
+  private isLocalPath(source: string): boolean {
+    if (/^https?:\/\//i.test(source)) return false;
+    return source.startsWith('file://') || path.isAbsolute(source) || /^[a-zA-Z]:[\\/]/.test(source);
+  }
+
+  private localPathToAbs(source: string): string {
+    if (source.startsWith('file://')) return fileURLToPath(source);
+    return path.isAbsolute(source) ? source : path.resolve(PROJECT_ROOT, source);
+  }
+
+  private async readImageSource(source: string): Promise<{ buffer: Buffer; contentType: string }> {
+    if (this.isLocalPath(source)) {
+      const abs = this.localPathToAbs(source);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        throw new Error(`Local file not found: ${abs}`);
+      }
+      const ext = path.extname(abs).toLowerCase();
+      const extTypes: Record<string, string> = {
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf',
+        '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.bmp': 'image/bmp'
+      };
+      return { buffer: await fs.promises.readFile(abs), contentType: extTypes[ext] || '' };
+    }
+
+    const res = await fetch(source, { signal: AbortSignal.timeout(120000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    return { buffer: Buffer.from(await res.arrayBuffer()), contentType: (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() };
   }
 
   private async performBrowserAction(args: BrowserActionArgs): Promise<string> {
