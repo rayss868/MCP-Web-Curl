@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.1] - 2026-12-31
+
+### Fixed
+- **Path Traversal in `download_file`**: The caller-supplied `filename` was joined onto `destinationFolder` without validation, so `..` segments could write (and overwrite) files anywhere on disk. The resolved target is now required to stay inside the destination folder, otherwise the call fails with `Resolved download path escapes the destination folder`. Reported in [#2](https://github.com/rayss868/MCP-Web-Curl/issues/2) by [@TianYu-0829](https://github.com/TianYu-0829). Regression test: `scripts/test_download_traversal.mjs`.
+
 ## [1.5.0] - 2026-11-26
 
 ### Added

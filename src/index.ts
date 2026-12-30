@@ -85,7 +85,7 @@ class WebCurlServer {
     this.server = new Server(
       {
         name: 'web-curl',
-        version: '1.5.0',
+        version: '1.5.1',
       },
       {
         capabilities: {
@@ -933,6 +933,14 @@ class WebCurlServer {
 
           const finalFilename = filename || path.basename(new URL(url).pathname) || 'downloaded_file';
           const filePath = path.join(destPath, finalFilename);
+
+          // `filename` is caller-supplied, so `..` segments could escape
+          // destinationFolder. Keep the resolved target inside the folder.
+          const resolvedDest = path.resolve(destPath);
+          const destPrefix = resolvedDest.endsWith(path.sep) ? resolvedDest : resolvedDest + path.sep;
+          if (!path.resolve(filePath).startsWith(destPrefix)) {
+            throw new Error('Resolved download path escapes the destination folder');
+          }
 
           const fileStream = fs.createWriteStream(filePath);
           await pipeline(Readable.fromWeb(response.body as any), fileStream);
